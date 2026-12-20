@@ -31,7 +31,7 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "image-create"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 _TRUE = ("1", "true", "yes", "on")
 _QUALITIES = ("", "low", "medium", "high", "auto")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -41,6 +41,7 @@ DEFAULTS: Dict[str, Any] = {
     "base_url": "", "image_model": "gpt-image-2", "key_env": "IMAGE_CREATE_API_KEY", "quality": "",
     "send_size": True, "edits_format": "json", "retries": 2, "shape_tolerance": 12, "max_references": 4,
     "timeout": 300, "user_agent": "", "output_dir": "", "allow_http": False, "audit_log": True,
+    "transparency": "native", "opaque_alpha": 240,
 }
 
 
@@ -185,6 +186,14 @@ class Account:
         return self.get("edits_format").lower() or "json"
 
     @property
+    def transparency(self) -> str:
+        return self.get("transparency").lower() or "native"
+
+    @property
+    def opaque_alpha(self) -> int:
+        return self.number("opaque_alpha", 128, 255)
+
+    @property
     def retries(self) -> int:
         return self.number("retries", 0, 4)
 
@@ -241,6 +250,8 @@ class Account:
         if self.quality not in _QUALITIES:
             raise ConfigError(f"the quality setting must be one of low, medium, high, auto or empty, "
                               f"got {self.quality!r}")
+        if self.transparency not in ("native", "chroma"):
+            raise ConfigError(f"the transparency setting must be native or chroma, got {self.transparency!r}")
         if self.edits_format not in ("json", "multipart"):
             raise ConfigError(f"the edits_format setting must be json or multipart, got {self.edits_format!r}")
         if self.get("output_dir") and not self.output_dir.is_absolute():

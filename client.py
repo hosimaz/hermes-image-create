@@ -120,13 +120,18 @@ def _multipart(fields: Dict[str, str], files: List[Tuple[str, str, bytes]]) -> T
 
 
 def generate(*, base_url: str, key: str, model: str, prompt: str, size: Optional[str], quality: str,
-             references: List[bytes], edits_format: str, timeout: float, user_agent: str) -> Tuple[bytes, Dict[str, Any]]:
-    """One image. ``references`` are PNG bytes. Returns the image bytes and what the endpoint reported."""
+             references: List[bytes], edits_format: str, timeout: float, user_agent: str,
+             background: str = "") -> Tuple[bytes, Dict[str, Any]]:
+    """One image. ``references`` are PNG bytes. ``background`` is sent as the images API's ``background``
+    field (``transparent``) with ``output_format: png``. Returns the image bytes and what the endpoint reported."""
     fields: Dict[str, Any] = {"model": model, "prompt": prompt, "n": 1}
     if size:
         fields["size"] = size
     if quality:
         fields["quality"] = quality
+    if background:
+        fields["background"] = background
+        fields["output_format"] = "png"
     if not references:
         data = _send(f"{base_url}/images/generations", key, json.dumps(fields).encode(), "application/json",
                      timeout, user_agent)

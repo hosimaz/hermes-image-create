@@ -1,7 +1,7 @@
 name: image-create
 label: Image Create
 kind: standalone
-version: 0.1.0
+version: 0.2.0
 manifest_version: 2
 api_version: 1
 requires_hermes: ">=0.22.5"
@@ -33,5 +33,7 @@ config_schema:
   timeout: {"type": "int", "default": 300, "label": "Timeout (seconds)", "description": "Seconds to wait for one image."}
   user_agent: {"type": "str", "default": "", "label": "User agent", "description": "User-Agent header to send. Empty: hermes-image-create/<version>."}
   output_dir: {"type": "str", "default": "", "label": "Output folder", "description": "Absolute folder for created images. Empty: the profile's cache/generated/images."}
+  transparency: {"type": "str", "default": "native", "label": "Transparent backgrounds", "description": "How a transparent background is made: native (ask the model for an alpha channel, and fall back to chroma once if it draws a background) or chroma (always ask for flat green and remove it in the plugin)."}
+  opaque_alpha: {"type": "int", "default": 240, "label": "Opaque from alpha", "description": "In a transparent image, pixels at least this opaque (0-255) become fully opaque; models leave objects slightly see-through. 255: leave alpha as returned."}
   allow_http: {"type": "bool", "default": false, "label": "Allow plain http", "description": "Allow a plain-http base URL that is not localhost (trusted private networks only)."}
   audit_log: {"type": "bool", "default": true, "label": "Audit log", "description": "Log every image request in the profile's plugin-data folder."}

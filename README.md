@@ -26,6 +26,11 @@ This plugin does the whole job in one call:
 4. centre-crops and resizes to the exact size, saves the file, and reports the
    pixels the model really produced and whether the result is an upscale.
 
+With `transparent: true` the model is asked for an alpha channel; if it draws
+a background anyway the plugin asks once for flat chroma green and removes it.
+Near-opaque pixels (alpha at or above `opaque_alpha`) are made fully opaque,
+because models leave objects slightly see-through.
+
 A shape the model never gets right is an error (`wrong_shape`) with the closest
 attempt saved uncropped. It is never a silent heavy crop.
 
@@ -60,6 +65,8 @@ Settings live in the profile's `config.yaml` under
 | `timeout` | `300` | Seconds to wait for one image. |
 | `user_agent` | (empty) | User-Agent to send. Some routers refuse Python's default. |
 | `output_dir` | (empty) | Folder for results. Empty: `<profile>/cache/generated/images`. |
+| `transparency` | `native` | Transparent backgrounds: `native` (model alpha, chroma fallback) or `chroma` (always green, removed by the plugin). |
+| `opaque_alpha` | `240` | In a transparent image, alpha at or above this becomes 255. `255`: leave alpha alone. |
 | `allow_http` | `false` | Allow plain http to a host that is not localhost. |
 | `audit_log` | `true` | One line per request in `<profile>/plugin-data/image-create/audit.log`. |
 
@@ -78,7 +85,7 @@ before upload, so a file that is not an image is never sent.
 
 ## Use from a shell
 
-    hermes image-create create --width 1200 --height 628 --prompt "…" --ref /abs/style.png --out /abs/banner.png
+    hermes image-create create --width 1200 --height 628 --prompt "…" --ref /abs/style.png --out /abs/banner.png [--transparent] [--session ID]
 
 ## Tests
 

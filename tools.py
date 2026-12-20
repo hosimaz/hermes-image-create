@@ -41,8 +41,8 @@ def _run(fn: Callable[[account.Account], Any]) -> str:
         return _error(str(exc), "not_configured")
     except ops.PolicyError as exc:
         return _error(str(exc), "not_allowed")
-    except ops.ShapeError as exc:
-        return _error(str(exc), "wrong_shape", **exc.details)
+    except ops.ResultError as exc:
+        return _error(str(exc), exc.kind, **exc.details)
     except ImageAPIError as exc:
         return _error(str(exc), "endpoint_error", http_status=exc.status)
     except Exception as exc:  # never a traceback into the conversation
@@ -62,7 +62,8 @@ def image_create(args: Dict[str, Any], **_: Any) -> str:
     args = args or {}
     return _run(lambda acct: ops.create(
         acct, prompt=args.get("prompt"), width=args.get("width"), height=args.get("height"),
-        references=_list(args, "references"), output_path=str(args.get("output_path") or "")))
+        references=_list(args, "references"), output_path=str(args.get("output_path") or ""),
+        transparent=args.get("transparent", False)))
 
 
 def image_create_status(args: Optional[Dict[str, Any]] = None, **_: Any) -> str:

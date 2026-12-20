@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+- `transparent: true` (CLI `--transparent`): a transparent background. By default the
+  model is asked for an alpha channel (`background: transparent` and a prompt line);
+  if it draws a background anyway, the plugin asks once more for flat chroma green and
+  removes it itself. Setting `transparency: chroma` always uses green.
+- `opaque_alpha` (default 240): models leave objects about 2% see-through (alpha
+  252-254); pixels at least this opaque become fully opaque.
+- The audit log records the session for shell runs too (from `HERMES_SESSION_ID` /
+  `HERMES_SESSION_KEY`, or `--session`), and how each image was made (`via`).
+- The tool description says to put several `image_create` calls in one turn for a
+  batch; they run in parallel.
+
 ## 0.1.0
 
 First version.

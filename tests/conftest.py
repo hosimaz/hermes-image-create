@@ -44,6 +44,20 @@ def png(width, height, color=(200, 30, 30)):
     return buf.getvalue()
 
 
+def sprite(width, height, background):
+    """A red disc on ``background``: "transparent" (alpha 0 around, 253 inside, as the real models do),
+    "green" (flat #00FF00) or "white"."""
+    from PIL import ImageDraw
+    mode = "RGBA" if background == "transparent" else "RGB"
+    fill = {"transparent": (0, 0, 0, 0), "green": (0, 255, 0), "white": (255, 255, 255)}[background]
+    img = Image.new(mode, (width, height), fill)
+    disc = (200, 30, 30, 253) if mode == "RGBA" else (200, 30, 30)
+    ImageDraw.Draw(img).ellipse((width // 4, height // 4, 3 * width // 4, 3 * height // 4), fill=disc)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 class FakeImages:
     KEY = "sk-test-SECRETSECRET"
 
@@ -56,6 +70,8 @@ class FakeImages:
         self.honour_size = False        # a backend that does what `size` says
         self.as_url = False
         self.body_override = None
+        self.native_alpha = True        # honours background: transparent
+        self.ignore_background = False  # draws a white background whatever it is asked
 
     def shape_for(self, prompt):
         m = re.search(r"Output format: \w+ image, ([\d.]+):([\d.]+) aspect ratio", prompt or "")
@@ -88,7 +104,17 @@ class FakeImages:
             w, h = (int(x) for x in size.split("x"))
         else:
             w, h = self.shape_for(prompt)
-        data = png(w, h)
+        wants_alpha = isinstance(parsed, dict) and parsed.get("background") == "transparent"
+        if self.ignore_background:
+            data = sprite(w, h, "white")
+        elif wants_alpha and self.native_alpha:
+            data = sprite(w, h, "transparent")
+        elif "#00FF00" in (prompt or ""):
+            data = sprite(w, h, "green")
+        elif wants_alpha:
+            data = sprite(w, h, "white")
+        else:
+            data = png(w, h)
         if self.as_url:
             return 200, {}, json.dumps({"data": [{"url": "https://images.invalid/x.png"}]}).encode()
         return 200, {}, json.dumps({"created": 1, "data": [{"b64_json": base64.b64encode(data).decode()}],

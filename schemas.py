@@ -16,7 +16,8 @@ SCHEMAS = {
         "optionally guided by reference images. Use this whenever the size or shape of an image matters: "
         "banners, store graphics, backgrounds, icons, anything with a spec. The tool sets the shape, checks "
         "the pixels the model returned, and crops and resizes to the exact size, so do not write sizes or "
-        "aspect ratios in the prompt. Returns the saved file's path, the pixels the model actually produced "
+        "aspect ratios in the prompt. For one image, call it once; for several (variants, a set), put several "
+        "image_create calls in the same turn and they run in parallel. Returns the saved file's path, the pixels the model actually produced "
         "(source_pixels) and whether the result had to be enlarged (upscaled).",
         {"prompt": {"type": "string", "description": "What to draw: subject, style, composition, colours, any "
                                                       "text to show. No size or aspect ratio."},
@@ -26,6 +27,9 @@ SCHEMAS = {
                         "description": "Absolute paths of image files on this machine to guide the result "
                                        "(a style sheet, a character, the image to edit). Say in the prompt "
                                        "what each one is for."},
+         "transparent": {"type": "boolean", "description": "True for a transparent background (a game sprite, "
+                                                          "icon or sticker to place on other art). Do not ask for a "
+                                                          "background colour in the prompt then; the tool handles it."},
          "output_path": {"type": "string", "description": "Absolute path to save to, ending in .png, .jpg or "
                                                            ".webp. Default: a new PNG in the generated-images "
                                                            "folder. An existing file is never replaced."}},

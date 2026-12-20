@@ -3,12 +3,13 @@
     hermes image-create status
     hermes image-create create --width 1200 --height 628 --prompt "…" [--ref /abs/ref.png] [--out /abs/out.png]
 
-Exit codes: 0 ok, 1 error, 2 usage, 4 not allowed, 5 not configured, 6 the endpoint failed, 7 wrong shape.
+Exit codes: 0 ok, 1 error, 2 usage, 4 not allowed, 5 not configured, 6 the endpoint failed, 7 wrong shape or background.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import Optional
 
@@ -21,7 +22,7 @@ def build_parser(p: Optional[argparse.ArgumentParser] = None) -> argparse.Argume
     p.description = ("Images at an exact pixel size, from this Hermes profile's images endpoint. Use "
                      "`hermes -p <profile> image-create …` for another profile.")
     p.epilog = ("Exit codes: 0 ok, 1 error, 2 usage, 4 not allowed, 5 not configured, 6 the endpoint failed, "
-                "7 wrong shape.")
+                "7 wrong shape or background.")
     sub = p.add_subparsers(dest="image_create_command")
     sub.add_parser("status", help="endpoint, model, key and limits")
     sub.add_parser("version")
@@ -33,7 +34,25 @@ def build_parser(p: Optional[argparse.ArgumentParser] = None) -> argparse.Argume
     group.add_argument("--prompt-file", help="file holding the prompt")
     s.add_argument("--ref", action="append", default=[], help="absolute path of a reference image (repeatable)")
     s.add_argument("--out", default="", help="absolute path to save to (.png, .jpg, .webp)")
+    s.add_argument("--transparent", action="store_true", help="transparent background (.png or .webp)")
+    s.add_argument("--session", default="", help="Hermes session id for the audit log (default: from the "
+                                                 "environment the agent's terminal sets)")
     return p
+
+
+_SESSION_ENV = ("HERMES_SESSION_ID", "HERMES_SESSION_KEY")
+
+
+def _session(args: argparse.Namespace) -> str:
+    """The calling agent's session, so the audit log can tie a shell run to its chat."""
+    explicit = str(getattr(args, "session", "") or "").strip()
+    if explicit:
+        return explicit
+    for name in _SESSION_ENV:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
 
 
 def _emit(data) -> None:
@@ -57,8 +76,9 @@ def run_args(args: argparse.Namespace) -> int:
         if prompt is None:
             with open(args.prompt_file, encoding="utf-8") as fh:
                 prompt = fh.read()
+        ops.set_session(_session(args), via="cli")
         _emit(ops.create(acct, prompt=prompt, width=args.width, height=args.height, references=args.ref,
-                         output_path=args.out))
+                         output_path=args.out, transparent=args.transparent))
         return 0
     except account.ConfigError as exc:
         print(f"image-create: {exc}", file=sys.stderr)
@@ -66,9 +86,9 @@ def run_args(args: argparse.Namespace) -> int:
     except ops.PolicyError as exc:
         print(f"image-create: {exc}", file=sys.stderr)
         return 4
-    except ops.ShapeError as exc:
+    except ops.ResultError as exc:
         print(f"image-create: {exc}", file=sys.stderr)
-        _emit(exc.details)
+        _emit({"kind": exc.kind, **exc.details})
         return 7
     except ImageAPIError as exc:
         print(f"image-create: {exc}", file=sys.stderr)

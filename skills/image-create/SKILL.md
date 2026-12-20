@@ -19,14 +19,28 @@ tool. If the tool is not in your tool list, find it with `tool_search` (query
   back, asks again if the shape is wrong, then crops and resizes to the exact
   size.
 
-For a batch (several variants in parallel), the same operation is a shell
-command, one process per image. It prints the same result as JSON:
+For several images at once, put several `image_create` calls in the same
+turn: they run in parallel. If you must run them from a script, the same
+operation is a shell command (one process per image, JSON result):
 
-    hermes image-create create --width 1200 --height 628 --prompt-file p1.txt --ref /abs/style.png --out /abs/v1.png
+    hermes image-create create --width 1200 --height 628 --prompt-file p1.txt --ref /abs/style.png --out /abs/v1.png [--transparent]
 
 Do not call image endpoints from your own script, and do not load Hermes'
 internal image code from Python. Those routes skip the size check, and image
 models ignore a requested size: that is why this tool exists.
+
+## How many images
+
+Make **one** image unless:
+
+1. the person asks for a number ("3 options", "a few variants"), or
+2. the task is plainly about exploring options ("I need some ideas for the
+   shop banner", "what could the new mascot look like?").
+
+Then make what was asked, or 3 when no number was given. A set of different
+things (a coin and a gem) is one image each, not variants of each. Your own
+skills may name another count for a specific job; the person's words come
+first.
 
 ## Where the size comes from
 
@@ -39,6 +53,15 @@ The size comes from the task, not from this skill:
 
 For an image with no spec at all (an illustration for a chat message), any
 sensible size is fine, for example 1536x1024, 1024x1024 or 1024x1536.
+
+## Transparent backgrounds
+
+For anything placed on top of other art (game sprites, icons, stickers, UI
+pieces), pass `transparent: true` and say nothing about the background in the
+prompt. The tool gets the transparency from the model or, if the model draws
+a background anyway, removes a green one itself, and makes the object fully
+opaque. The result's `background_method` says which happened. Save as PNG or
+WebP (not JPG). Do not remove backgrounds with your own script.
 
 ## Writing the prompt
 
@@ -75,6 +98,9 @@ Then:
   saved uncropped at `unfitted_image`. Reword the composition for the shape and
   try again once or twice. Do not crop that file yourself and present it as
   the requested size without saying so.
+- `no_transparency`: the model kept drawing a background that could not be
+  removed. The image is saved at `unfitted_image`. Try once more with a
+  simpler subject description, then report it.
 - `not_allowed`: the request is outside what the tool accepts (shape beyond
   1:3 to 3:1, a reference that is not an image file, an existing output file).
   The message says which.
@@ -85,6 +111,5 @@ Then:
 
 ## Other jobs
 
-Transparent backgrounds, sprite sheets and exact-size text overlays are
-finishing steps: create the image here first, then finish it with your own
-image tools.
+Sprite sheets, padding to a frame and exact-size text overlays are finishing
+steps: create the image here first, then finish it with your own image tools.
