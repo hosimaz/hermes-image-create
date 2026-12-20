@@ -1,0 +1,37 @@
+name: image-create
+label: Image Create
+kind: standalone
+version: 0.1.0
+manifest_version: 2
+api_version: 1
+requires_hermes: ">=0.22.5"
+license: GPL-3.0-only
+homepage: https://github.com/hosimaz/hermes-image-create
+tags: [image, image-generation, design]
+description: >
+  Images at an exact pixel size for Hermes Agent: one tool that asks any
+  OpenAI-style images endpoint (base URL, key and model set per profile) for
+  the right shape, checks the pixels that came back, retries a wrong shape, then
+  crops and resizes to exactly the width and height asked for.
+author: Hossein Mazrooei
+provides_tools:
+  - image_create
+  - image_create_status
+# Per profile: settings in that profile's config.yaml (plugins.entries.image-create.settings).
+# The API key is a secret in that profile's .env, under the name the key_env setting gives.
+# Nothing is required at install time. Needs Pillow, which Hermes ships.
+config_schema:
+  base_url: {"type": "str", "default": "", "label": "Base URL", "required": true, "description": "Base URL of an OpenAI-style images API, e.g. https://api.openai.com/v1 (the plugin calls /images/generations and /images/edits under it)."}
+  image_model: {"type": "str", "default": "gpt-image-2", "label": "Image model", "description": "Image model id, exactly as the endpoint names it."}
+  key_env: {"type": "str", "default": "IMAGE_CREATE_API_KEY", "label": "Key name", "description": "Name of the secret in this profile's .env that holds the API key for the endpoint."}
+  quality: {"type": "str", "default": "", "label": "Quality", "description": "Quality to ask for (low, medium, high, auto). Empty: not sent, the endpoint decides."}
+  send_size: {"type": "bool", "default": true, "label": "Send size", "description": "Also send the nearest size the images API accepts, for endpoints that honour it."}
+  edits_format: {"type": "str", "default": "json", "label": "Reference upload", "description": "How reference images are sent to /images/edits: json (data URLs) or multipart (file upload, the form api.openai.com expects)."}
+  retries: {"type": "int", "default": 2, "label": "Shape retries", "description": "Times to ask again when the image comes back in the wrong shape (0 to 4)."}
+  shape_tolerance: {"type": "int", "default": 12, "label": "Shape tolerance (%)", "description": "How far the returned shape may be from the one asked for and still be cropped to fit, in percent."}
+  max_references: {"type": "int", "default": 4, "label": "Max references", "description": "Most reference images one call may send (1 to 8)."}
+  timeout: {"type": "int", "default": 300, "label": "Timeout (seconds)", "description": "Seconds to wait for one image."}
+  user_agent: {"type": "str", "default": "", "label": "User agent", "description": "User-Agent header to send. Empty: hermes-image-create/<version>."}
+  output_dir: {"type": "str", "default": "", "label": "Output folder", "description": "Absolute folder for created images. Empty: the profile's cache/generated/images."}
+  allow_http: {"type": "bool", "default": false, "label": "Allow plain http", "description": "Allow a plain-http base URL that is not localhost (trusted private networks only)."}
+  audit_log: {"type": "bool", "default": true, "label": "Audit log", "description": "Log every image request in the profile's plugin-data folder."}

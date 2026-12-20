@@ -1,0 +1,85 @@
+"""``hermes image-create …``: the same operation from a shell, for the operator and for sub-agents.
+
+    hermes image-create status
+    hermes image-create create --width 1200 --height 628 --prompt "…" [--ref /abs/ref.png] [--out /abs/out.png]
+
+Exit codes: 0 ok, 1 error, 2 usage, 4 not allowed, 5 not configured, 6 the endpoint failed, 7 wrong shape.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Optional
+
+from . import account, ops
+from .client import ImageAPIError
+
+
+def build_parser(p: Optional[argparse.ArgumentParser] = None) -> argparse.ArgumentParser:
+    p = p or argparse.ArgumentParser(prog="hermes image-create")
+    p.description = ("Images at an exact pixel size, from this Hermes profile's images endpoint. Use "
+                     "`hermes -p <profile> image-create …` for another profile.")
+    p.epilog = ("Exit codes: 0 ok, 1 error, 2 usage, 4 not allowed, 5 not configured, 6 the endpoint failed, "
+                "7 wrong shape.")
+    sub = p.add_subparsers(dest="image_create_command")
+    sub.add_parser("status", help="endpoint, model, key and limits")
+    sub.add_parser("version")
+    s = sub.add_parser("create", help="create one image at an exact size")
+    s.add_argument("--width", required=True, type=int)
+    s.add_argument("--height", required=True, type=int)
+    group = s.add_mutually_exclusive_group(required=True)
+    group.add_argument("--prompt", help="what to draw (no size or aspect ratio)")
+    group.add_argument("--prompt-file", help="file holding the prompt")
+    s.add_argument("--ref", action="append", default=[], help="absolute path of a reference image (repeatable)")
+    s.add_argument("--out", default="", help="absolute path to save to (.png, .jpg, .webp)")
+    return p
+
+
+def _emit(data) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+
+
+def run_args(args: argparse.Namespace) -> int:
+    cmd = getattr(args, "image_create_command", None)
+    if cmd == "version":
+        print(account.VERSION)
+        return 0
+    if cmd not in ("status", "create"):
+        build_parser().print_help()
+        return 2
+    try:
+        acct = account.require()
+        if cmd == "status":
+            _emit(ops.status(acct))
+            return 0
+        prompt = args.prompt
+        if prompt is None:
+            with open(args.prompt_file, encoding="utf-8") as fh:
+                prompt = fh.read()
+        _emit(ops.create(acct, prompt=prompt, width=args.width, height=args.height, references=args.ref,
+                         output_path=args.out))
+        return 0
+    except account.ConfigError as exc:
+        print(f"image-create: {exc}", file=sys.stderr)
+        return 5
+    except ops.PolicyError as exc:
+        print(f"image-create: {exc}", file=sys.stderr)
+        return 4
+    except ops.ShapeError as exc:
+        print(f"image-create: {exc}", file=sys.stderr)
+        _emit(exc.details)
+        return 7
+    except ImageAPIError as exc:
+        print(f"image-create: {exc}", file=sys.stderr)
+        return 6
+    except OSError as exc:
+        print(f"image-create: {exc}", file=sys.stderr)
+        return 1
+
+
+def handle(args: argparse.Namespace) -> None:
+    """Hermes ignores a command's return value, so exit with it."""
+    rc = run_args(args)
+    if rc:
+        sys.exit(rc)

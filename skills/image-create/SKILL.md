@@ -1,0 +1,90 @@
+---
+name: image-create
+description: Create an image at an exact pixel size (banner, store graphic, background, icon, any image with a spec) with the image_create tool, and report honestly what was produced.
+version: 1.0.0
+metadata:
+  hermes:
+    tags: [image, image-generation, design]
+    category: creative
+---
+# Creating an image at an exact size
+
+When an image has a required size or shape, create it with the `image_create`
+tool. If the tool is not in your tool list, find it with `tool_search` (query
+`image_create`). It is the only route that guarantees the pixels:
+
+- You give `prompt`, `width` and `height`. The file you get back is exactly
+  `width` x `height`.
+- The tool tells the model which shape to draw, measures the pixels that came
+  back, asks again if the shape is wrong, then crops and resizes to the exact
+  size.
+
+For a batch (several variants in parallel), the same operation is a shell
+command, one process per image. It prints the same result as JSON:
+
+    hermes image-create create --width 1200 --height 628 --prompt-file p1.txt --ref /abs/style.png --out /abs/v1.png
+
+Do not call image endpoints from your own script, and do not load Hermes'
+internal image code from Python. Those routes skip the size check, and image
+models ignore a requested size: that is why this tool exists.
+
+## Where the size comes from
+
+The size comes from the task, not from this skill:
+
+1. the request itself ("a 1200x628 banner"),
+2. otherwise your own skill for that kind of image (your banner skill, your
+   icon skill, the game's art guide), which names the sizes your team uses,
+3. otherwise ask. Do not guess a size for something that has a spec.
+
+For an image with no spec at all (an illustration for a chat message), any
+sensible size is fine, for example 1536x1024, 1024x1024 or 1024x1536.
+
+## Writing the prompt
+
+- Describe the picture: subject, style, composition, colours, exact text to
+  show. Leave out sizes, pixel counts and aspect ratios. The tool adds them.
+- Compose for the shape. For a wide banner say what sits left, centre and
+  right; for a tall image say what is at the top and the bottom. A subject that
+  needs the whole frame should be described as centred with space around it,
+  because the edges may be trimmed by a few percent.
+- With `references`, say what each one is for: "use the first image as the art
+  style", "keep the character from the second image". Paths must be absolute.
+
+## Reading the result
+
+| Field | Meaning |
+|---|---|
+| `image` | Path of the finished file. This is what you deliver. |
+| `source_pixels` | What the model really produced before the fit. |
+| `cropped_away_pct` | Share of the picture trimmed to reach the shape. |
+| `upscaled`, `scale` | `true` when the result was enlarged. Models return about 1.5 megapixels, so anything much larger (1920x1080 and up) is an enlargement and is softer. |
+| `attempts` | How many times the model was asked. |
+
+Then:
+
+1. Look at the file (your vision tool) before you send it. The fit keeps the
+   centre: check that nothing important was cut and that any text is correct.
+2. Send the file itself with your platform's file tool. Do not describe an
+   image you have not delivered.
+3. If `upscaled` is true and the image is for print or a large screen, say so.
+
+## When it fails
+
+- `wrong_shape`: the model kept drawing another shape. The closest attempt is
+  saved uncropped at `unfitted_image`. Reword the composition for the shape and
+  try again once or twice. Do not crop that file yourself and present it as
+  the requested size without saying so.
+- `not_allowed`: the request is outside what the tool accepts (shape beyond
+  1:3 to 3:1, a reference that is not an image file, an existing output file).
+  The message says which.
+- `endpoint_error`: the images service refused or is down. Report the message.
+  Do not switch to your own script.
+- `not_configured`: tell the person who runs you; `image_create_status` shows
+  what is missing.
+
+## Other jobs
+
+Transparent backgrounds, sprite sheets and exact-size text overlays are
+finishing steps: create the image here first, then finish it with your own
+image tools.
