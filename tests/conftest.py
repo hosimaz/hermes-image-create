@@ -44,15 +44,22 @@ def png(width, height, color=(200, 30, 30)):
     return buf.getvalue()
 
 
-def sprite(width, height, background):
+def sprite(width, height, background, noise=False):
     """A red disc on ``background``: "transparent" (alpha 0 around, 253 inside, as the real models do),
-    "green" (flat #00FF00) or "white"."""
+    "green" (flat #00FF00) or "white". ``noise`` scatters alpha 1-6 pixels over the whole transparent
+    canvas, edge to edge, as the real models do."""
     from PIL import ImageDraw
     mode = "RGBA" if background == "transparent" else "RGB"
     fill = {"transparent": (0, 0, 0, 0), "green": (0, 255, 0), "white": (255, 255, 255)}[background]
     img = Image.new(mode, (width, height), fill)
     disc = (200, 30, 30, 253) if mode == "RGBA" else (200, 30, 30)
-    ImageDraw.Draw(img).ellipse((width // 4, height // 4, 3 * width // 4, 3 * height // 4), fill=disc)
+    draw = ImageDraw.Draw(img)
+    if noise and mode == "RGBA":
+        for i in range(0, width * height, 37):
+            draw.point((i % width, (i // width * 7) % height), fill=(90, 90, 90, 1 + i % 6))
+        draw.point((0, 0), fill=(90, 90, 90, 2))
+        draw.point((width - 1, height - 1), fill=(90, 90, 90, 2))
+    draw.ellipse((width // 4, height // 4, 3 * width // 4, 3 * height // 4), fill=disc)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -72,6 +79,12 @@ class FakeImages:
         self.body_override = None
         self.native_alpha = True        # honours background: transparent
         self.ignore_background = False  # draws a white background whatever it is asked
+        self.noise = False              # faint alpha noise over a transparent canvas
+        self.delay = 0.0                # seconds each image takes
+        self.fail_prompts = ()          # prompts containing one of these get a 500
+        self.active = 0
+        self.peak = 0
+        self._lock = threading.Lock()
 
     def shape_for(self, prompt):
         m = re.search(r"Output format: \w+ image, ([\d.]+):([\d.]+) aspect ratio", prompt or "")
@@ -80,6 +93,18 @@ class FakeImages:
         return round(h * ratio), round(h)
 
     def handle(self, path, headers, body):
+        with self._lock:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+        try:
+            if self.delay:                  # not time.sleep: the clean_env fixture turns that off
+                threading.Event().wait(self.delay)
+            return self._handle(path, headers, body)
+        finally:
+            with self._lock:
+                self.active -= 1
+
+    def _handle(self, path, headers, body):
         ctype = headers.get("Content-Type", "")
         parsed = json.loads(body) if ctype.startswith("application/json") else body
         self.requests.append((path, dict(headers), parsed))
@@ -98,6 +123,8 @@ class FakeImages:
             text = parsed.decode("latin-1")
             prompt = re.search(r'name="prompt"\r\n\r\n(.*?)\r\n--', text, re.S).group(1)
             size = (re.search(r'name="size"\r\n\r\n(.*?)\r\n', text) or [None, None])[1]
+        if any(word in (prompt or "") for word in self.fail_prompts):
+            return 500, {}, json.dumps({"error": {"message": "this one failed"}}).encode()
         if self.force:
             w, h = self.force.pop(0)
         elif self.honour_size and size:
@@ -108,7 +135,7 @@ class FakeImages:
         if self.ignore_background:
             data = sprite(w, h, "white")
         elif wants_alpha and self.native_alpha:
-            data = sprite(w, h, "transparent")
+            data = sprite(w, h, "transparent", noise=self.noise)
         elif "#00FF00" in (prompt or ""):
             data = sprite(w, h, "green")
         elif wants_alpha:

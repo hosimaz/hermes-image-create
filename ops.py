@@ -5,6 +5,10 @@
 3. Measure the pixels that came back. A wrong shape is asked for again, a bounded number of times.
 4. Centre-crop to the shape, resize to the exact size, save, and report what was done, including
    whether the result is an upscale of a smaller image.
+
+``create_batch`` runs several of these at once in threads. Hermes runs separate calls to a plugin
+tool one after another (only its own read-only tools may run in parallel), so a set of images has to
+be one call for its requests to overlap.
 """
 from __future__ import annotations
 
@@ -12,8 +16,11 @@ import contextvars
 import json
 import logging
 import os
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -26,6 +33,7 @@ _SESSION: contextvars.ContextVar[str] = contextvars.ContextVar("image_create_ses
 _FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
 _MAX_PROMPT = 20_000
 _MAX_REFERENCE_BYTES = 25 * 1024 * 1024
+_AUDIT_LOCK = threading.Lock()
 
 
 class PolicyError(Exception):
@@ -134,7 +142,7 @@ def _audit(acct: Account, entry: Dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "profile": acct.profile,
                            "session": _SESSION.get(), "via": _VIA.get(), **entry}, ensure_ascii=False, default=str)
-        with open(path, "a", encoding="utf-8") as fh:
+        with _AUDIT_LOCK, open(path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
     except OSError:  # pragma: no cover - the log must never fail a call
         logger.debug("image-create: could not write the audit log", exc_info=True)
@@ -150,12 +158,27 @@ def status(acct: Account) -> Dict[str, Any]:
             "shape_retries": acct.retries, "shape_tolerance_pct": round(acct.shape_tolerance * 100),
             "max_references": acct.max_references, "output_dir": str(acct.output_dir),
             "transparent_backgrounds": acct.transparency, "opaque_alpha": acct.opaque_alpha,
+            "clear_alpha": acct.clear_alpha, "batch_max_images": acct.max_parallel,
+            "batch_wait_seconds": acct.batch_seconds,
             "size_limits": f"{fit.MIN_EDGE} to {fit.MAX_EDGE} pixels per edge, shape between 1:3 and 3:1",
             "warnings": warnings}
 
 
-def create(acct: Account, *, prompt: Any, width: Any, height: Any, references: Optional[List[str]] = None,
-           output_path: str = "", transparent: Any = False) -> Dict[str, Any]:
+@dataclass(frozen=True)
+class Job:
+    """One checked request: everything ``render`` needs, and where the image will be saved."""
+    prompt: str
+    width: int
+    height: int
+    transparent: bool
+    refs: Tuple[bytes, ...]
+    path: Path
+    fmt: str
+
+
+def prepare(acct: Account, *, prompt: Any, width: Any, height: Any, references: Optional[List[str]] = None,
+            output_path: str = "", transparent: Any = False) -> Job:
+    """Check a request and choose its file, without calling the endpoint. Raises ``PolicyError``."""
     prompt = str(prompt or "").strip()
     if not prompt:
         raise PolicyError("prompt is required")
@@ -172,7 +195,20 @@ def create(acct: Account, *, prompt: Any, width: Any, height: Any, references: O
     path, fmt = _output(acct, str(output_path or "").strip(), w, h)
     if transparent and fmt == "JPEG":
         raise PolicyError("a transparent image cannot be saved as .jpg; use .png or .webp")
-    key = acct.key()
+    return Job(prompt, w, h, transparent, tuple(refs), path, fmt)
+
+
+def create(acct: Account, *, prompt: Any, width: Any, height: Any, references: Optional[List[str]] = None,
+           output_path: str = "", transparent: Any = False) -> Dict[str, Any]:
+    job = prepare(acct, prompt=prompt, width=width, height=height, references=references,
+                  output_path=output_path, transparent=transparent)
+    return render(acct, job, acct.key())
+
+
+def render(acct: Account, job: Job, key: str) -> Dict[str, Any]:
+    """Ask the endpoint for ``job``, check and fit what comes back, save it. Raises on failure."""
+    prompt, w, h, transparent, refs, path, fmt = (job.prompt, job.width, job.height, job.transparent,
+                                                  list(job.refs), job.path, job.fmt)
     size = fit.request_size(w, h) if acct.flag("send_size") else None
     mode = acct.transparency if transparent else ""          # "", "native" or "chroma"
 
@@ -238,7 +274,8 @@ def create(acct: Account, *, prompt: Any, width: Any, height: Any, references: O
             raise ResultError("the model did not draw a flat green background, so it could not be removed. "
                               "The image is saved as it came back.", "no_transparency",
                               {"unfitted_image": str(raw_path), "returned": tried})
-    final, info = fit.fit(data, w, h, fmt, transparent=transparent, opaque_alpha=acct.opaque_alpha)
+    final, info = fit.fit(data, w, h, fmt, transparent=transparent, opaque_alpha=acct.opaque_alpha,
+                          clear_alpha=acct.clear_alpha)
     _write(path, final)
     _audit(acct, {"ok": True, **base, "source": info["source_pixels"], "upscaled": info["upscaled"],
                   **({"background": used} if transparent else {}), "image": str(path)})
@@ -252,6 +289,11 @@ def create(acct: Account, *, prompt: Any, width: Any, height: Any, references: O
         result["transparent"] = True
         result["background_method"] = {"native": "drawn transparent by the model",
                                        "chroma": "drawn on green, green removed by the plugin"}[used]
+        result["subject_box"] = info["subject_box"]
+        result["subject_margins"] = info["subject_margins"]
+        if info["subject_box"] and min(info["subject_margins"].values()) == 0:
+            result["note_edges"] = ("The subject touches the edge of the canvas. If it needs breathing room, "
+                                    "ask again with that in the prompt, or pad it.")
     if reported:
         result["endpoint_reported"] = reported
     if info["upscaled"]:
@@ -259,3 +301,84 @@ def create(acct: Account, *, prompt: Any, width: Any, height: Any, references: O
                           f"to reach {w}x{h}, so fine detail is softer than a native render. Say so when it "
                           "matters (print, large displays).")
     return result
+
+
+# --------------------------------------------------------------------------- #
+# Several images at once
+# --------------------------------------------------------------------------- #
+def _item_error(exc: BaseException) -> Dict[str, Any]:
+    """The same error shape the single tool returns, for one item of a batch."""
+    from .account import ConfigError
+    if isinstance(exc, PolicyError):
+        return {"success": False, "error": str(exc), "kind": "not_allowed"}
+    if isinstance(exc, ResultError):
+        return {"success": False, "error": str(exc), "kind": exc.kind, **exc.details}
+    if isinstance(exc, client.ImageAPIError):
+        return {"success": False, "error": str(exc), "kind": "endpoint_error", "http_status": exc.status}
+    if isinstance(exc, ConfigError):
+        return {"success": False, "error": str(exc), "kind": "not_configured"}
+    logger.warning("image-create: unexpected failure in a batch item", exc_info=exc)
+    return {"success": False, "error": f"failed unexpectedly ({type(exc).__name__})", "kind": "error"}
+
+
+def _render_item(acct: Account, job: Job, key: str) -> Dict[str, Any]:
+    try:
+        return render(acct, job, key)
+    except Exception as exc:
+        return _item_error(exc)
+
+
+def create_batch(acct: Account, items: Any, *, wait_seconds: Optional[float] = None) -> Dict[str, Any]:
+    """Create several images at once: every item is checked first, then all run in parallel.
+
+    One item failing does not fail the others. Results come back in the order of ``items``. An item
+    still running when the wait ends is reported with the path it will be saved to.
+    """
+    if not isinstance(items, list) or not items:
+        raise PolicyError("images must be a non-empty list of {prompt, width, height, ...}")
+    limit = acct.max_parallel
+    if len(items) > limit:
+        raise PolicyError(f"at most {limit} images per batch, got {len(items)}; split them over several "
+                          "image_create_batch calls")
+    results: List[Optional[Dict[str, Any]]] = [None] * len(items)
+    jobs: Dict[int, Job] = {}
+    taken = set()
+    for i, item in enumerate(items):
+        if not isinstance(item, dict):
+            results[i] = {"success": False, "error": "each image must be an object", "kind": "not_allowed"}
+            continue
+        try:
+            job = prepare(acct, prompt=item.get("prompt"), width=item.get("width"), height=item.get("height"),
+                          references=item.get("references"), output_path=str(item.get("output_path") or ""),
+                          transparent=item.get("transparent", False))
+        except PolicyError as exc:
+            results[i] = _item_error(exc)
+            continue
+        if job.path in taken:
+            results[i] = {"success": False, "kind": "not_allowed",
+                          "error": f"another image in this batch is also saved to {job.path}"}
+            continue
+        taken.add(job.path)
+        jobs[i] = job
+
+    started = time.monotonic()
+    if jobs:
+        key = acct.key()                         # read once, here, where the profile's secrets are in scope
+        fixed = replace(acct, secret=lambda name, _k=key, _n=acct.key_env: _k if name == _n else None)
+        pool = ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="image-create")
+        futures = {pool.submit(contextvars.copy_context().run, _render_item, fixed, job, key): i
+                   for i, job in jobs.items()}
+        budget = acct.batch_seconds if wait_seconds is None else wait_seconds
+        done, pending = wait(futures, timeout=budget)
+        pool.shutdown(wait=False)                # a late item still finishes and saves its file
+        for future in done:
+            results[futures[future]] = future.result()
+        for future in pending:
+            job = jobs[futures[future]]
+            results[futures[future]] = {
+                "success": False, "kind": "still_running", "image": str(job.path),
+                "error": f"not finished after {round(budget)} seconds; it keeps running and is saved to this "
+                         "path if it succeeds. Check for the file later instead of asking again."}
+    ok = sum(1 for r in results if r and r.get("success"))
+    return {"success": ok == len(items), "created": ok, "failed": len(items) - ok,
+            "seconds": round(time.monotonic() - started, 1), "images": results}

@@ -1,7 +1,7 @@
 """Image Create plugin for Hermes Agent: registration.
 
-One tool, ``image_create``, that returns an image at exactly the width and
-height asked for, from any OpenAI-style images endpoint the profile is
+``image_create`` returns an image at exactly the width and height asked for
+(``image_create_batch`` makes several at once), from any OpenAI-style images endpoint the profile is
 configured with (base URL, key name, model).
 
 Modules (standard library, plus Pillow, which Hermes ships):

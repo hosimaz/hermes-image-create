@@ -195,7 +195,7 @@ def test_registration_and_manifest():
     ctx = hermes()
     plugin.register(ctx)
     manifest = yaml.safe_load((ROOT / "plugin.yaml").read_text())
-    assert set(ctx.tools) == set(manifest["provides_tools"]) == {"image_create", "image_create_status"}
+    assert set(ctx.tools) == set(manifest["provides_tools"]) == {"image_create", "image_create_batch", "image_create_status"}
     assert all(t["toolset"] == "image_create" for t in ctx.tools.values())
     assert ctx.skills["image-create"].exists() and "image-create" in ctx.commands
     assert {k: v["default"] for k, v in manifest["config_schema"].items()} == account.DEFAULTS

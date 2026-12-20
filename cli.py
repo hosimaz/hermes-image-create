@@ -2,6 +2,7 @@
 
     hermes image-create status
     hermes image-create create --width 1200 --height 628 --prompt "…" [--ref /abs/ref.png] [--out /abs/out.png]
+    hermes image-create batch --jobs /abs/jobs.json     # a JSON list of {prompt, width, height, ...}, all at once
 
 Exit codes: 0 ok, 1 error, 2 usage, 4 not allowed, 5 not configured, 6 the endpoint failed, 7 wrong shape or background.
 """
@@ -37,6 +38,10 @@ def build_parser(p: Optional[argparse.ArgumentParser] = None) -> argparse.Argume
     s.add_argument("--transparent", action="store_true", help="transparent background (.png or .webp)")
     s.add_argument("--session", default="", help="Hermes session id for the audit log (default: from the "
                                                  "environment the agent's terminal sets)")
+    b = sub.add_parser("batch", help="create several images at once, in parallel")
+    b.add_argument("--jobs", required=True, help="JSON file: a list of {prompt, width, height, transparent, "
+                                                 "references, output_path}")
+    b.add_argument("--session", default="", help="Hermes session id for the audit log")
     return p
 
 
@@ -64,7 +69,7 @@ def run_args(args: argparse.Namespace) -> int:
     if cmd == "version":
         print(account.VERSION)
         return 0
-    if cmd not in ("status", "create"):
+    if cmd not in ("status", "create", "batch"):
         build_parser().print_help()
         return 2
     try:
@@ -72,6 +77,16 @@ def run_args(args: argparse.Namespace) -> int:
         if cmd == "status":
             _emit(ops.status(acct))
             return 0
+        if cmd == "batch":
+            with open(args.jobs, encoding="utf-8") as fh:
+                try:
+                    jobs = json.load(fh)
+                except ValueError as exc:
+                    raise ops.PolicyError(f"{args.jobs} is not valid JSON: {exc}") from None
+            ops.set_session(_session(args), via="cli")
+            result = ops.create_batch(acct, jobs, wait_seconds=None)
+            _emit(result)
+            return 0 if result["success"] else 7
         prompt = args.prompt
         if prompt is None:
             with open(args.prompt_file, encoding="utf-8") as fh:

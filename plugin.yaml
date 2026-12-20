@@ -1,7 +1,7 @@
 name: image-create
 label: Image Create
 kind: standalone
-version: 0.2.0
+version: 0.3.0
 manifest_version: 2
 api_version: 1
 requires_hermes: ">=0.22.5"
@@ -9,13 +9,15 @@ license: GPL-3.0-only
 homepage: https://github.com/hosimaz/hermes-image-create
 tags: [image, image-generation, design]
 description: >
-  Images at an exact pixel size for Hermes Agent: one tool that asks any
+  Images at an exact pixel size for Hermes Agent: a tool that asks any
   OpenAI-style images endpoint (base URL, key and model set per profile) for
   the right shape, checks the pixels that came back, retries a wrong shape, then
-  crops and resizes to exactly the width and height asked for.
+  crops and resizes to exactly the width and height asked for; and a batch
+  tool that makes several at the same time.
 author: Hossein Mazrooei
 provides_tools:
   - image_create
+  - image_create_batch
   - image_create_status
 # Per profile: settings in that profile's config.yaml (plugins.entries.image-create.settings).
 # The API key is a secret in that profile's .env, under the name the key_env setting gives.
@@ -35,5 +37,8 @@ config_schema:
   output_dir: {"type": "str", "default": "", "label": "Output folder", "description": "Absolute folder for created images. Empty: the profile's cache/generated/images."}
   transparency: {"type": "str", "default": "native", "label": "Transparent backgrounds", "description": "How a transparent background is made: native (ask the model for an alpha channel, and fall back to chroma once if it draws a background) or chroma (always ask for flat green and remove it in the plugin)."}
   opaque_alpha: {"type": "int", "default": 240, "label": "Opaque from alpha", "description": "In a transparent image, pixels at least this opaque (0-255) become fully opaque; models leave objects slightly see-through. 255: leave alpha as returned."}
+  clear_alpha: {"type": "int", "default": 8, "label": "Clear from alpha", "description": "In a transparent image, pixels this faint or fainter (alpha 0-64) become fully clear; models scatter near-invisible noise over the canvas. 0: leave it."}
+  max_parallel: {"type": "int", "default": 6, "label": "Images per batch", "description": "Most images one image_create_batch call makes, all at the same time (1 to 10)."}
+  batch_wait: {"type": "int", "default": 360, "label": "Batch wait (seconds)", "description": "Seconds image_create_batch waits for its images before it answers; later ones still finish and are saved. Keep it under Hermes' tool deadline (tools.sequential_call, 420 by default)."}
   allow_http: {"type": "bool", "default": false, "label": "Allow plain http", "description": "Allow a plain-http base URL that is not localhost (trusted private networks only)."}
   audit_log: {"type": "bool", "default": true, "label": "Audit log", "description": "Log every image request in the profile's plugin-data folder."}

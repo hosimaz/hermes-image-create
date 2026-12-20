@@ -2,8 +2,9 @@
 
 Images at an exact pixel size for [Hermes Agent](https://github.com/NousResearch/hermes-agent).
 
-One tool, `image_create(prompt, width, height, references)`, that returns a file
-of exactly `width` x `height` pixels from any OpenAI-style images endpoint.
+`image_create(prompt, width, height, references)` returns a file of exactly
+`width` x `height` pixels from any OpenAI-style images endpoint.
+`image_create_batch(images)` makes several at the same time.
 
 ## Why
 
@@ -29,7 +30,13 @@ This plugin does the whole job in one call:
 With `transparent: true` the model is asked for an alpha channel; if it draws
 a background anyway the plugin asks once for flat chroma green and removes it.
 Near-opaque pixels (alpha at or above `opaque_alpha`) are made fully opaque,
-because models leave objects slightly see-through.
+because models leave objects slightly see-through, and near-invisible specks
+(alpha at or below `clear_alpha`) are cleared, because models scatter them
+over the whole canvas.
+
+Hermes runs separate calls to a plugin tool one after another, so
+`image_create_batch` takes a list and runs it in threads inside one call: a
+set of six icons takes about as long as one.
 
 A shape the model never gets right is an error (`wrong_shape`) with the closest
 attempt saved uncropped. It is never a silent heavy crop.
@@ -67,6 +74,9 @@ Settings live in the profile's `config.yaml` under
 | `output_dir` | (empty) | Folder for results. Empty: `<profile>/cache/generated/images`. |
 | `transparency` | `native` | Transparent backgrounds: `native` (model alpha, chroma fallback) or `chroma` (always green, removed by the plugin). |
 | `opaque_alpha` | `240` | In a transparent image, alpha at or above this becomes 255. `255`: leave alpha alone. |
+| `clear_alpha` | `8` | In a transparent image, alpha at or below this becomes 0 (and the colour under it is zeroed). `0`: leave it. |
+| `max_parallel` | `6` | Most images one `image_create_batch` call makes, all at once (1 to 10). |
+| `batch_wait` | `360` | Seconds a batch waits before it answers; later images still finish and are saved. Keep it under Hermes' tool deadline (`tools.sequential_call`, 420 by default). |
 | `allow_http` | `false` | Allow plain http to a host that is not localhost. |
 | `audit_log` | `true` | One line per request in `<profile>/plugin-data/image-create/audit.log`. |
 
@@ -86,6 +96,7 @@ before upload, so a file that is not an image is never sent.
 ## Use from a shell
 
     hermes image-create create --width 1200 --height 628 --prompt "…" --ref /abs/style.png --out /abs/banner.png [--transparent] [--session ID]
+    hermes image-create batch --jobs /abs/jobs.json [--session ID]    # a JSON list of {prompt, width, height, ...}
 
 ## Tests
 

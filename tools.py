@@ -66,11 +66,20 @@ def image_create(args: Dict[str, Any], **_: Any) -> str:
         transparent=args.get("transparent", False)))
 
 
+def image_create_batch(args: Dict[str, Any], **_: Any) -> str:
+    images = _list(args, "images")
+    for item in images:                       # a model may send each item's references as a JSON string
+        if isinstance(item, dict) and "references" in item:
+            item["references"] = _list(item, "references")
+    return _run(lambda acct: ops.create_batch(acct, images))
+
+
 def image_create_status(args: Optional[Dict[str, Any]] = None, **_: Any) -> str:
     return _run(ops.status)
 
 
 TOOLS = [
     ("image_create", image_create, available, "🖼️"),
+    ("image_create_batch", image_create_batch, available, "🖼️"),
     ("image_create_status", image_create_status, available, "🖼️"),
 ]

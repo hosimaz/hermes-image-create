@@ -8,8 +8,11 @@ size. Endpoints that do honour ``size`` get the nearest size the images API acce
 
 Transparent backgrounds: models reached through a ChatGPT login draw a real alpha channel when asked
 (``background: transparent`` plus a line in the prompt), but leave the object itself at alpha 252-254,
-about 2% see-through. ``solidify`` makes near-opaque pixels fully opaque. A model that ignores the
-request gets a flat chroma-green background instead, which ``chroma_key`` removes.
+about 2% see-through, and scatter near-invisible noise (alpha 1-8) over the whole canvas: on a
+measured 1254x1254 heart, 77,000 such pixels put the subject's bounding box at the full width. ``clean_alpha``
+makes near-opaque pixels fully opaque and clears the faint ones (alpha <= 8 gave the exact subject outline
+in every test; the colour under a cleared pixel is zeroed too, which also makes the PNG smaller). A model that
+ignores the request gets a flat chroma-green background instead, which ``chroma_key`` removes.
 
 Pillow is imported on first use (Hermes ships it).
 """
@@ -156,17 +159,37 @@ def chroma_key(data: bytes) -> bytes:
     return buf.getvalue()
 
 
+def clean_alpha(img, opaque: int = 255, clear: int = 0):
+    """In an RGBA image: alpha at or above ``opaque`` becomes 255, alpha at or below ``clear`` becomes 0
+    (with the colour under it zeroed). ``opaque=255, clear=0`` leaves the image as it is."""
+    if img.mode != "RGBA" or (opaque >= 255 and clear <= 0):
+        return img
+    Image = _pil()
+    r, g, b, a = img.split()
+    a = a.point(lambda v: 0 if v <= clear else 255 if v >= opaque else v)
+    if clear > 0:
+        gone = a.point(lambda v: 255 if v == 0 else 0)
+        black = Image.new("L", a.size, 0)
+        r, g, b = (Image.composite(black, band, gone) for band in (r, g, b))
+    return Image.merge("RGBA", (r, g, b, a))
+
+
 def solidify(img, threshold: int):
     """Make every pixel with alpha at or above ``threshold`` fully opaque (255 = leave alpha alone)."""
-    if threshold >= 255 or img.mode != "RGBA":
-        return img
-    r, g, b, a = img.split()
-    a = a.point(lambda v: 255 if v >= threshold else v)
-    return _pil().merge("RGBA", (r, g, b, a))
+    return clean_alpha(img, threshold, 0)
+
+
+def subject(img) -> Tuple[Any, Dict[str, int]]:
+    """The box around the visible pixels of an RGBA image, and its distance from each edge."""
+    box = img.getchannel("A").getbbox() if img.mode == "RGBA" else None
+    if not box:
+        return None, {}
+    w, h = img.size
+    return list(box), {"left": box[0], "top": box[1], "right": w - box[2], "bottom": h - box[3]}
 
 
 def fit(data: bytes, width: int, height: int, fmt: str = "PNG", *, transparent: bool = False,
-        opaque_alpha: int = 255) -> Tuple[bytes, Dict[str, Any]]:
+        opaque_alpha: int = 255, clear_alpha: int = 0) -> Tuple[bytes, Dict[str, Any]]:
     """Centre-crop ``data`` to the target shape, resize to exactly ``width`` x ``height``, encode.
 
     Returns the bytes and what was done: source pixels, the crop box, the share of the picture cropped
@@ -174,8 +197,8 @@ def fit(data: bytes, width: int, height: int, fmt: str = "PNG", *, transparent: 
     """
     Image = _pil()
     img = _open(data)
-    if transparent:
-        img = solidify(img.convert("RGBA"), opaque_alpha)
+    if transparent:                           # before the resize, so the noise is not smeared into the edges
+        img = clean_alpha(img.convert("RGBA"), opaque_alpha, clear_alpha)
     sw, sh = img.size
     target = width / height
     if sw / sh > target:                      # too wide: trim the sides
@@ -196,14 +219,16 @@ def fit(data: bytes, width: int, height: int, fmt: str = "PNG", *, transparent: 
             out = flat
         else:
             out = out.convert("RGB")
-    elif transparent:
-        out = out.convert("RGBA")
+    elif transparent:                         # and after it: resampling makes new faint and near-opaque values
+        out = clean_alpha(out.convert("RGBA"), opaque_alpha, clear_alpha)
     elif out.mode not in ("RGB", "RGBA"):
         out = out.convert("RGBA" if "A" in out.getbands() or out.mode == "P" else "RGB")
     buf = io.BytesIO()
     out.save(buf, format=fmt, **({"quality": 92} if fmt in ("JPEG", "WEBP") else {}))
     scale = width / cw
+    seen, margins = subject(out) if transparent and out.mode == "RGBA" else (None, {})
     return buf.getvalue(), {
+        "subject_box": seen, "subject_margins": margins,
         "source_pixels": f"{sw}x{sh}", "crop_box": list(box),
         "cropped_away_pct": round(100 * (1 - (cw * ch) / (sw * sh)), 1),
         "scale": round(scale, 3), "upscaled": scale > 1.001,

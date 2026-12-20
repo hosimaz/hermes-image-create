@@ -19,11 +19,20 @@ tool. If the tool is not in your tool list, find it with `tool_search` (query
   back, asks again if the shape is wrong, then crops and resizes to the exact
   size.
 
-For several images at once, put several `image_create` calls in the same
-turn: they run in parallel. If you must run them from a script, the same
-operation is a shell command (one process per image, JSON result):
+For several images (a set, variants, one banner in several sizes), use
+**`image_create_batch`** with a list of images: they are made at the same
+time, so the whole set takes about as long as one image. Up to 6 per call;
+for more, make several batch calls. Separate `image_create` calls run one
+after another, even in the same turn.
+
+From a shell, the same operations are (JSON result):
 
     hermes image-create create --width 1200 --height 628 --prompt-file p1.txt --ref /abs/style.png --out /abs/v1.png [--transparent]
+    hermes image-create batch --jobs /abs/jobs.json    # a list of {prompt, width, height, transparent, references, output_path}
+
+The tool is better than the shell: a shell command is cut off after a few
+minutes, while a batch call waits up to 6 minutes and reports anything
+still running with the path it will be saved to.
 
 Do not call image endpoints from your own script, and do not load Hermes'
 internal image code from Python. Those routes skip the size check, and image
@@ -60,8 +69,12 @@ For anything placed on top of other art (game sprites, icons, stickers, UI
 pieces), pass `transparent: true` and say nothing about the background in the
 prompt. The tool gets the transparency from the model or, if the model draws
 a background anyway, removes a green one itself, and makes the object fully
-opaque. The result's `background_method` says which happened. Save as PNG or
-WebP (not JPG). Do not remove backgrounds with your own script.
+opaque. It also clears the near-invisible specks models scatter around the
+subject, so the transparent area is really empty. The result's
+`background_method` says which method was used, and `subject_box` /
+`subject_margins` say where the visible subject sits (pixels from each
+edge). Save as PNG or WebP (not JPG). Do not remove backgrounds, clear
+specks or measure the subject with your own script.
 
 ## Writing the prompt
 
@@ -83,6 +96,7 @@ WebP (not JPG). Do not remove backgrounds with your own script.
 | `cropped_away_pct` | Share of the picture trimmed to reach the shape. |
 | `upscaled`, `scale` | `true` when the result was enlarged. Models return about 1.5 megapixels, so anything much larger (1920x1080 and up) is an enlargement and is softer. |
 | `attempts` | How many times the model was asked. |
+| `subject_box`, `subject_margins` | Transparent images only: where the visible subject is. A margin of 0 means it touches the edge (`note_edges` says so). |
 
 Then:
 
@@ -93,6 +107,13 @@ Then:
 3. If `upscaled` is true and the image is for print or a large screen, say so.
 
 ## When it fails
+
+In a batch, each image has its own result: deliver the ones that worked and
+handle the others as below. Do not redo the whole batch for one failure.
+
+- `still_running`: the image was not ready when the batch stopped waiting. It
+  is still being made and is saved at `image` if it succeeds. Check for that
+  file a little later before asking for it again.
 
 - `wrong_shape`: the model kept drawing another shape. The closest attempt is
   saved uncropped at `unfitted_image`. Reword the composition for the shape and
