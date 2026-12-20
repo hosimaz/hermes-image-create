@@ -37,7 +37,8 @@ SCHEMAS = {
         "aspect ratios in the prompt. For several images at once (a set, variants), use image_create_batch "
         "instead: separate image_create calls run one after another. Returns the saved file's path, the "
         "pixels the model actually produced (source_pixels) and whether the result had to be enlarged "
-        "(upscaled).",
+        "(upscaled). An image that is not ready in time comes back as kind still_running with the path it "
+        "will be saved to: look for that file later, do not ask again.",
         ITEM,
         ["prompt", "width", "height"]),
     "image_create_batch": _schema(

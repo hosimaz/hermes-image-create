@@ -165,6 +165,26 @@ def generate(*, base_url: str, key: str, model: str, prompt: str, size: Optional
     return image, reported
 
 
+def probe(*, base_url: str, key: str, timeout: float, user_agent: str) -> Tuple[int, str]:
+    """Ask ``GET {base_url}/models`` with the key: a check of the address and the key that makes no image.
+
+    Returns the HTTP status (0 = no answer) and a short message. Many OpenAI-style services have this
+    route; one that does not answers 404, which says nothing about the key.
+    """
+    req = urllib.request.Request(f"{base_url}/models", method="GET", headers={
+        "Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": user_agent})
+    try:
+        with _opener().open(req, timeout=min(timeout, 30)) as resp:
+            resp.read(_MAX_RESPONSE // 80)
+            return resp.status, "the endpoint answered and accepted the key"
+    except ImageAPIError as exc:
+        return exc.status, str(exc)
+    except urllib.error.HTTPError as exc:
+        return exc.code, _error_text(exc.read(8000), key) or str(exc.reason)
+    except Exception as exc:
+        return 0, _clean(str(getattr(exc, "reason", exc)), key) or type(exc).__name__
+
+
 def _download(url: str, timeout: float, user_agent: str) -> bytes:
     """Fetch a result the endpoint returned as a URL. The key is not sent here."""
     req = urllib.request.Request(url, headers={"User-Agent": user_agent})

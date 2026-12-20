@@ -82,6 +82,9 @@ class FakeImages:
         self.noise = False              # faint alpha noise over a transparent canvas
         self.delay = 0.0                # seconds each image takes
         self.fail_prompts = ()          # prompts containing one of these get a 500
+        self.hook = None                # called while an image is being made
+        self.models_status = None       # what GET /models answers; None: 200 with the right key, else 401
+        self.gets = []                  # (path, headers) of GET requests
         self.active = 0
         self.peak = 0
         self._lock = threading.Lock()
@@ -108,6 +111,8 @@ class FakeImages:
         ctype = headers.get("Content-Type", "")
         parsed = json.loads(body) if ctype.startswith("application/json") else body
         self.requests.append((path, dict(headers), parsed))
+        if self.hook:
+            self.hook()
         if self.redirect_to:
             return 302, {"Location": self.redirect_to}, b""
         if self.fail:
@@ -167,6 +172,16 @@ def fake():
             self.end_headers()
             self.wfile.write(payload)
 
+        def do_GET(self):
+            state.gets.append((self.path, dict(self.headers)))
+            status = state.models_status or (200 if self.headers.get("Authorization") == f"Bearer {state.KEY}" else 401)
+            payload = json.dumps({"data": []} if status == 200 else {"error": {"message": "no"}}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     state.url = f"http://127.0.0.1:{httpd.server_address[1]}/v1"
@@ -196,6 +211,9 @@ class FakeHermes:
 
     def get_config(self, key, default=None):
         return self.settings.get(self.active, {}).get(key, default)
+
+    def set_config(self, key, value):
+        self.settings.setdefault(self.active, {})[key] = value
 
     def get_secret(self, name):
         return self.secrets.get(self.active, {}).get(name)

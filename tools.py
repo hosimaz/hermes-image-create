@@ -60,7 +60,7 @@ def available() -> bool:
 
 def image_create(args: Dict[str, Any], **_: Any) -> str:
     args = args or {}
-    return _run(lambda acct: ops.create(
+    return _run(lambda acct: ops.create_in_time(
         acct, prompt=args.get("prompt"), width=args.get("width"), height=args.get("height"),
         references=_list(args, "references"), output_path=str(args.get("output_path") or ""),
         transparent=args.get("transparent", False)))

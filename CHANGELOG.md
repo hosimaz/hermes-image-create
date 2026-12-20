@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.0
+
+- `image_create` answers in time. One image used to wait as long as its attempts took
+  (up to 3 shape attempts, each up to `timeout` seconds), which can pass Hermes' own
+  deadline for a tool call (420 s by default); the agent then gets a bare timeout and
+  asks again. Now the tool waits `batch_wait` seconds at most, like a batch does, and
+  reports an image that is not ready as `still_running` with the path it will be saved
+  to. `hermes image-create create` still waits until the image is done.
+- Once a call has stopped waiting, no further attempt is started for its images: the
+  request in flight finishes and saves its file, but a wrong shape is not asked for
+  again in the background.
+- An existing file is never replaced, also when it appears while the image is being
+  made (two calls with the same `output_path`, or a retry of a `still_running` image).
+  The later image is saved beside it under a new name, and the result says so
+  (`note_path`). The same holds for the `_wrong-shape_` and `_not-keyed` leftovers.
+- `hermes image-create setup`: asks for the base URL, the model, the key's name and the
+  key, checks them before anything is saved, stores the settings in the profile's
+  `config.yaml` and the key in its `.env`, then asks the endpoint whether it takes the
+  key (`GET /models`, which makes no image). `hermes image-create status --check` runs
+  that check on its own.
+- The skill no longer tells the agent to send the full file into the chat whatever its
+  team's rules say: it delivers as its own rules say, and sends the file itself only
+  when there are none.
+- `image_create_status` reports the wait as `wait_seconds` (was `batch_wait_seconds`).
+- NOTICE, SECURITY.md, CONTRIBUTING.md and a test workflow, as the other Agentic
+  Company Desk plugins have.
+
 ## 0.3.0
 
 - `image_create_batch` (CLI `hermes image-create batch --jobs file.json`): several

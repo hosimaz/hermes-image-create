@@ -11,7 +11,7 @@ Modules (standard library, plus Pillow, which Hermes ships):
   * ``fit``     — the ratio line, the size to request, crop and resize
   * ``client``  — the HTTP client (no redirects, key never in errors)
   * ``account`` — the active profile's settings and key, through Hermes
-  * ``cli``     — ``hermes image-create …``
+  * ``cli``     — ``hermes image-create …`` (``setup``, ``status``, ``create``, ``batch``)
 """
 from __future__ import annotations
 

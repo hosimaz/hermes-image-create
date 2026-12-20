@@ -4,7 +4,7 @@ The plugin lives at the repository root, so the root holds an ``__init__.py``
 and pytest would treat the checkout as a Python package and import that
 ``__init__.py`` on its own, where its relative imports cannot resolve. Collect
 the root as a plain directory instead; ``tests/conftest.py`` binds the plugin
-as ``hermes_metabase``.
+as ``hermes_image_create``.
 """
 from pathlib import Path
 

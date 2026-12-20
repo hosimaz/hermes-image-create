@@ -1,7 +1,7 @@
 ---
 name: image-create
 description: Create an image at an exact pixel size (banner, store graphic, background, icon, any image with a spec) with the image_create tool, and report honestly what was produced.
-version: 1.0.0
+version: 1.1.0
 metadata:
   hermes:
     tags: [image, image-generation, design]
@@ -30,8 +30,8 @@ From a shell, the same operations are (JSON result):
     hermes image-create create --width 1200 --height 628 --prompt-file p1.txt --ref /abs/style.png --out /abs/v1.png [--transparent]
     hermes image-create batch --jobs /abs/jobs.json    # a list of {prompt, width, height, transparent, references, output_path}
 
-The tool is better than the shell: a shell command is cut off after a few
-minutes, while a batch call waits up to 6 minutes and reports anything
+The tools are better than the shell: a shell command is cut off after a few
+minutes, while a tool call waits up to 6 minutes and then reports anything
 still running with the path it will be saved to.
 
 Do not call image endpoints from your own script, and do not load Hermes'
@@ -102,8 +102,10 @@ Then:
 
 1. Look at the file (your vision tool) before you send it. The fit keeps the
    centre: check that nothing important was cut and that any text is correct.
-2. Send the file itself with your platform's file tool. Do not describe an
-   image you have not delivered.
+2. Deliver it the way your own rules say. Your team may want a small preview
+   in the chat and the full file in shared storage: then do that. With no
+   such rule, send the file itself with your platform's file tool. Do not
+   describe an image you have not delivered.
 3. If `upscaled` is true and the image is for print or a large screen, say so.
 
 ## When it fails
@@ -111,10 +113,9 @@ Then:
 In a batch, each image has its own result: deliver the ones that worked and
 handle the others as below. Do not redo the whole batch for one failure.
 
-- `still_running`: the image was not ready when the batch stopped waiting. It
+- `still_running`: the image was not ready when the call stopped waiting. It
   is still being made and is saved at `image` if it succeeds. Check for that
   file a little later before asking for it again.
-
 - `wrong_shape`: the model kept drawing another shape. The closest attempt is
   saved uncropped at `unfitted_image`. Reword the composition for the shape and
   try again once or twice. Do not crop that file yourself and present it as
@@ -124,7 +125,9 @@ handle the others as below. Do not redo the whole batch for one failure.
   simpler subject description, then report it.
 - `not_allowed`: the request is outside what the tool accepts (shape beyond
   1:3 to 3:1, a reference that is not an image file, an existing output file).
-  The message says which.
+  The message says which. An existing file is never replaced: if the name was
+  taken while the image was being made, the result's `image` is a new name
+  beside it and `note_path` says so.
 - `endpoint_error`: the images service refused or is down. Report the message.
   Do not switch to your own script.
 - `not_configured`: tell the person who runs you; `image_create_status` shows

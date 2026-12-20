@@ -9,6 +9,11 @@
 ``create_batch`` runs several of these at once in threads. Hermes runs separate calls to a plugin
 tool one after another (only its own read-only tools may run in parallel), so a set of images has to
 be one call for its requests to overlap.
+
+A tool call must answer before Hermes' own deadline for a tool (``tools.sequential_call``, 420 s by
+default), or the agent gets a bare timeout and asks again. So the tools wait ``batch_wait`` seconds
+at most: an image not ready by then is reported as ``still_running`` with the path it will be saved
+to, its request is left to finish, and no further attempt is started for it.
 """
 from __future__ import annotations
 
@@ -123,12 +128,27 @@ def _output(acct: Account, output_path: str, width: int, height: int) -> Tuple[P
     return acct.output_dir / name, "PNG"
 
 
-def _write(path: Path, data: bytes) -> None:
+def _write(path: Path, data: bytes) -> Path:
+    """Save ``data`` at ``path`` and return where it went. A file that is already there is never
+    replaced: ``prepare`` refused an existing path, but minutes can pass before the image is ready, and
+    another call may have taken the name meanwhile. Then the image goes beside it under a new name."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:6]}.tmp")
     try:
         tmp.write_bytes(data)
-        os.replace(tmp, path)
+        target = path
+        for _ in range(8):
+            try:
+                os.link(tmp, target)                     # fails when target exists: no replace, no race
+                return target
+            except FileExistsError:
+                pass
+            except OSError:                              # a filesystem without hard links
+                if not target.exists():
+                    os.replace(tmp, target)
+                    return target
+            target = path.with_name(f"{path.stem}_{uuid.uuid4().hex[:6]}{path.suffix}")
+        raise OSError(f"could not find a free name next to {path}")
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -159,7 +179,7 @@ def status(acct: Account) -> Dict[str, Any]:
             "max_references": acct.max_references, "output_dir": str(acct.output_dir),
             "transparent_backgrounds": acct.transparency, "opaque_alpha": acct.opaque_alpha,
             "clear_alpha": acct.clear_alpha, "batch_max_images": acct.max_parallel,
-            "batch_wait_seconds": acct.batch_seconds,
+            "wait_seconds": acct.batch_seconds,
             "size_limits": f"{fit.MIN_EDGE} to {fit.MAX_EDGE} pixels per edge, shape between 1:3 and 3:1",
             "warnings": warnings}
 
@@ -200,13 +220,27 @@ def prepare(acct: Account, *, prompt: Any, width: Any, height: Any, references: 
 
 def create(acct: Account, *, prompt: Any, width: Any, height: Any, references: Optional[List[str]] = None,
            output_path: str = "", transparent: Any = False) -> Dict[str, Any]:
+    """One image, waiting as long as it takes (the CLI). Raises on failure."""
     job = prepare(acct, prompt=prompt, width=width, height=height, references=references,
                   output_path=output_path, transparent=transparent)
     return render(acct, job, acct.key())
 
 
-def render(acct: Account, job: Job, key: str) -> Dict[str, Any]:
-    """Ask the endpoint for ``job``, check and fit what comes back, save it. Raises on failure."""
+def create_in_time(acct: Account, *, wait_seconds: Optional[float] = None, **request: Any) -> Dict[str, Any]:
+    """One image, for the tool: it answers within the call's time. A request the tool refuses raises
+    ``PolicyError``; any other failure comes back as the result (``success: false`` and a ``kind``),
+    and an image not ready in time as ``still_running`` with the path it will be saved to."""
+    job = prepare(acct, **request)
+    budget = acct.batch_seconds if wait_seconds is None else wait_seconds
+    return _run_jobs(acct, {0: job}, budget)[0]
+
+
+def render(acct: Account, job: Job, key: str, deadline: Optional[float] = None) -> Dict[str, Any]:
+    """Ask the endpoint for ``job``, check and fit what comes back, save it. Raises on failure.
+
+    ``deadline`` (``time.monotonic()``): once it has passed, no further attempt is started; the
+    attempt in flight is left to finish.
+    """
     prompt, w, h, transparent, refs, path, fmt = (job.prompt, job.width, job.height, job.transparent,
                                                   list(job.refs), job.path, job.fmt)
     size = fit.request_size(w, h) if acct.flag("send_size") else None
@@ -216,7 +250,11 @@ def render(acct: Account, job: Job, key: str) -> Dict[str, Any]:
     tried: List[Dict[str, Any]] = []
     best: Optional[Tuple[float, bytes, Tuple[int, int], Dict[str, Any], str]] = None
     shape_tries = 0
+    out_of_time = False
     while shape_tries <= acct.retries:
+        if tried and deadline is not None and time.monotonic() >= deadline:
+            out_of_time = True                                 # the caller has stopped waiting
+            break
         lines = [fit.ratio_line(w, h, shape_tries)]
         if mode == "native":
             lines.append(fit.TRANSPARENT_LINE)
@@ -249,34 +287,37 @@ def render(acct: Account, job: Job, key: str) -> Dict[str, Any]:
         if off <= acct.shape_tolerance:
             break
         shape_tries += 1
-    if best is None:                                           # only background misses, every one
-        raise ResultError("the model drew a background every time", "no_transparency", {"returned": tried})
+    if best is None:                                           # a background miss, and no time to ask again
+        _audit(acct, {"ok": False, "target": f"{w}x{h}", "model": acct.model, "host": acct.host,
+                      "attempts": len(tried), "transparent": transparent, "error": "background drawn, out of time"})
+        raise ResultError("the model drew a background, and the time for this call ran out before it could be "
+                          "asked again", "no_transparency", {"returned": tried})
     off, data, source, reported, used = best
     seconds = round(time.monotonic() - started, 1)
     base = {"target": f"{w}x{h}", "model": acct.model, "host": acct.host, "attempts": len(tried),
             "references": len(refs), "seconds": seconds, "prompt_chars": len(prompt), "transparent": transparent}
     if off > acct.shape_tolerance:
-        raw_path = path.with_name(f"{path.stem}_wrong-shape_{source[0]}x{source[1]}.png")
-        _write(raw_path, data)
+        raw_path = _write(path.with_name(f"{path.stem}_wrong-shape_{source[0]}x{source[1]}.png"), data)
         _audit(acct, {"ok": False, **base, "error": "wrong shape", "returned": [t["pixels"] for t in tried]})
         raise ShapeError(
-            f"the model kept returning the wrong shape for {w}x{h} ({fit.ratio_label(w, h)}): "
-            + ", ".join(t["pixels"] for t in tried) + ". The closest one is saved uncropped.",
+            f"the model {'returned' if out_of_time else 'kept returning'} the wrong shape for {w}x{h} "
+            f"({fit.ratio_label(w, h)}): " + ", ".join(t["pixels"] for t in tried)
+            + (". The time for this call ran out before it could be asked again." if out_of_time else ".")
+            + " The closest one is saved uncropped.",
             {"unfitted_image": str(raw_path), "returned": tried,
              "hint": "Reword the prompt so the composition suits this shape (say what fills the width or the "
                      "height), or ask for a shape close to one that was returned and crop it."})
     if used == "chroma":
         data = fit.chroma_key(data)
         if not fit.transparency(data)["transparent"]:
-            raw_path = path.with_name(f"{path.stem}_not-keyed.png")
-            _write(raw_path, data)
+            raw_path = _write(path.with_name(f"{path.stem}_not-keyed.png"), data)
             _audit(acct, {"ok": False, **base, "error": "chroma background could not be removed"})
             raise ResultError("the model did not draw a flat green background, so it could not be removed. "
                               "The image is saved as it came back.", "no_transparency",
                               {"unfitted_image": str(raw_path), "returned": tried})
     final, info = fit.fit(data, w, h, fmt, transparent=transparent, opaque_alpha=acct.opaque_alpha,
                           clear_alpha=acct.clear_alpha)
-    _write(path, final)
+    asked, path = path, _write(path, final)
     _audit(acct, {"ok": True, **base, "source": info["source_pixels"], "upscaled": info["upscaled"],
                   **({"background": used} if transparent else {}), "image": str(path)})
     result: Dict[str, Any] = {
@@ -294,6 +335,9 @@ def render(acct: Account, job: Job, key: str) -> Dict[str, Any]:
         if info["subject_box"] and min(info["subject_margins"].values()) == 0:
             result["note_edges"] = ("The subject touches the edge of the canvas. If it needs breathing room, "
                                     "ask again with that in the prompt, or pad it.")
+    if path != asked:
+        result["note_path"] = (f"{asked.name} appeared while the image was being made, so this one was saved "
+                               f"beside it as {path.name}. No file was replaced.")
     if reported:
         result["endpoint_reported"] = reported
     if info["upscaled"]:
@@ -321,11 +365,35 @@ def _item_error(exc: BaseException) -> Dict[str, Any]:
     return {"success": False, "error": f"failed unexpectedly ({type(exc).__name__})", "kind": "error"}
 
 
-def _render_item(acct: Account, job: Job, key: str) -> Dict[str, Any]:
+def _render_item(acct: Account, job: Job, key: str, deadline: Optional[float]) -> Dict[str, Any]:
     try:
-        return render(acct, job, key)
+        return render(acct, job, key, deadline)
     except Exception as exc:
         return _item_error(exc)
+
+
+def _run_jobs(acct: Account, jobs: Dict[int, Job], budget: float) -> Dict[int, Dict[str, Any]]:
+    """Render ``jobs`` at the same time, one thread each, and wait ``budget`` seconds for them.
+
+    Returns one result per job, under the job's own number. A job not done in time is ``still_running``:
+    its request is left to finish and its file is still saved, but no further attempt is started.
+    """
+    key = acct.key()                             # read once, here, where the profile's secrets are in scope
+    fixed = replace(acct, secret=lambda name, _k=key, _n=acct.key_env: _k if name == _n else None)
+    deadline = time.monotonic() + budget
+    pool = ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="image-create")
+    futures = {pool.submit(contextvars.copy_context().run, _render_item, fixed, job, key, deadline): i
+               for i, job in jobs.items()}
+    done, pending = wait(futures, timeout=budget)
+    pool.shutdown(wait=False)                    # a late image still finishes and saves its file
+    results = {futures[future]: future.result() for future in done}
+    for future in pending:
+        job = jobs[futures[future]]
+        results[futures[future]] = {
+            "success": False, "kind": "still_running", "image": str(job.path),
+            "error": f"not finished after {round(budget)} seconds; it keeps running and is saved to this "
+                     "path if it succeeds. Check for the file later instead of asking again."}
+    return results
 
 
 def create_batch(acct: Account, items: Any, *, wait_seconds: Optional[float] = None) -> Dict[str, Any]:
@@ -363,22 +431,9 @@ def create_batch(acct: Account, items: Any, *, wait_seconds: Optional[float] = N
 
     started = time.monotonic()
     if jobs:
-        key = acct.key()                         # read once, here, where the profile's secrets are in scope
-        fixed = replace(acct, secret=lambda name, _k=key, _n=acct.key_env: _k if name == _n else None)
-        pool = ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="image-create")
-        futures = {pool.submit(contextvars.copy_context().run, _render_item, fixed, job, key): i
-                   for i, job in jobs.items()}
         budget = acct.batch_seconds if wait_seconds is None else wait_seconds
-        done, pending = wait(futures, timeout=budget)
-        pool.shutdown(wait=False)                # a late item still finishes and saves its file
-        for future in done:
-            results[futures[future]] = future.result()
-        for future in pending:
-            job = jobs[futures[future]]
-            results[futures[future]] = {
-                "success": False, "kind": "still_running", "image": str(job.path),
-                "error": f"not finished after {round(budget)} seconds; it keeps running and is saved to this "
-                         "path if it succeeds. Check for the file later instead of asking again."}
+        for i, result in _run_jobs(acct, jobs, budget).items():
+            results[i] = result
     ok = sum(1 for r in results if r and r.get("success"))
     return {"success": ok == len(items), "created": ok, "failed": len(items) - ok,
             "seconds": round(time.monotonic() - started, 1), "images": results}

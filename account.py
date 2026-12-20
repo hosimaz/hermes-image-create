@@ -31,7 +31,7 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "image-create"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 _TRUE = ("1", "true", "yes", "on")
 _QUALITIES = ("", "low", "medium", "high", "auto")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
