@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+- `batch_wait` can be longer than Hermes' deadline for a tool call. Hermes ends every
+  tool call at `timeouts.tools.sequential_call` (420 s by default), which is why the
+  wait had to stay under it. Hermes' tool registry also lets one tool say how long its
+  calls may take, and that only lengthens the deadline for that tool. `image_create`
+  and `image_create_batch` now declare the profile's `batch_wait` plus 30 s there, so a
+  profile with a slow endpoint can set, say, `batch_wait: 900` without raising the
+  deadline for every other tool. The default stays 360.
+- Where the deadline cannot be declared (a Hermes without it), the two tools wait 360 s
+  at most whatever `batch_wait` says. `image_create_status` reports the wait in use as
+  `wait_seconds`, says whether the tools have their own deadline (`own_deadline`), and
+  warns when `batch_wait` was cut.
+- An image saved beside a taken name now has the time in its name
+  (`coin_20261221_101530.png`, then `_2`, `_3` within the same second) in place of six
+  random letters, so the files of one name sort in the order they were made.
+
 ## 0.4.0
 
 - `image_create` answers in time. One image used to wait as long as its attempts took

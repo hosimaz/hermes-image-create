@@ -16,7 +16,7 @@ import os
 import sys
 from typing import Optional
 
-from . import account, client, ops
+from . import account, client, ops, tools
 from .client import ImageAPIError
 
 
@@ -151,7 +151,7 @@ def run_args(args: argparse.Namespace) -> int:
     try:
         acct = account.require()
         if cmd == "status":
-            report = ops.status(acct)
+            report = tools.status(acct)
             if getattr(args, "check", False):
                 report["check"] = _check(acct)
             _emit(report)

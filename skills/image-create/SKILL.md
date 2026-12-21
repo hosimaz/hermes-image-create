@@ -1,7 +1,7 @@
 ---
 name: image-create
 description: Create an image at an exact pixel size (banner, store graphic, background, icon, any image with a spec) with the image_create tool, and report honestly what was produced.
-version: 1.1.0
+version: 1.1.1
 metadata:
   hermes:
     tags: [image, image-generation, design]
@@ -127,7 +127,8 @@ handle the others as below. Do not redo the whole batch for one failure.
   1:3 to 3:1, a reference that is not an image file, an existing output file).
   The message says which. An existing file is never replaced: if the name was
   taken while the image was being made, the result's `image` is a new name
-  beside it and `note_path` says so.
+  beside it with the time in it (`coin_20261221_101530.png`) and `note_path`
+  says so. Use the name in the result, not the one you asked for.
 - `endpoint_error`: the images service refused or is down. Report the message.
   Do not switch to your own script.
 - `not_configured`: tell the person who runs you; `image_create_status` shows

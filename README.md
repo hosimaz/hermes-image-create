@@ -43,8 +43,8 @@ A shape the model never gets right is an error (`wrong_shape`), with the closest
 
 - **Transparent backgrounds.** With `transparent: true` the model is asked for an alpha channel. If it draws a background anyway, the plugin asks once for flat chroma green and removes it. Models leave objects slightly see-through and scatter near-invisible specks over the canvas; the plugin makes the object fully opaque (`opaque_alpha`) and clears the specks (`clear_alpha`). The result says where the subject sits (`subject_box`, `subject_margins`).
 - **Batches.** Hermes runs separate calls to a plugin tool one after another, so a set of images has to be one call for its requests to overlap. Six icons take about as long as one.
-- **An answer in time.** A tool call waits `batch_wait` seconds at most (360 by default, under Hermes' 420-second deadline for a tool). An image that is not ready by then comes back as `still_running` with the path it will be saved to, and is still saved when it finishes.
-- **No file is replaced.** An existing `output_path` is refused. If the name is taken while the image is being made, the image is saved beside it under a new name.
+- **An answer in time.** Hermes ends any tool call at its deadline (420 seconds unless changed) and the agent then gets a bare timeout. So a tool call waits `batch_wait` seconds at most (360 by default). Set it higher for a slow endpoint: the two image tools tell Hermes they may run that long, so only they get the longer deadline. An image that is not ready by then comes back as `still_running` with the path it will be saved to, and is still saved when it finishes.
+- **No file is replaced.** An existing `output_path` is refused. If the name is taken while the image is being made, the image is saved beside it with the time in its name (`coin_20261221_101530.png`).
 
 **A skill**, `image-create:image-create`, teaches the agent when to use the tools, how to write the prompt, how to read the result and what to do when a call fails. It holds no sizes and no delivery rules: those belong in your agents' own skills.
 
@@ -109,7 +109,7 @@ In the profile's `config.yaml`, under `plugins.entries.image-create.settings`.
 | `shape_tolerance` | `12` | Percent the shape may be off and still be cropped to fit. |
 | `max_references` | `4` | Most reference images per image (1 to 8). |
 | `timeout` | `300` | Seconds to wait for one request to the endpoint. |
-| `batch_wait` | `360` | Seconds a tool call waits before it answers. Keep it under Hermes' tool deadline (`tools.sequential_call`, 420 by default). |
+| `batch_wait` | `360` | Seconds a tool call waits before it answers (30 to 1800). Above 360, the two image tools tell Hermes they may run this long. On a Hermes that has no per-tool deadline they wait 360 at most, and `image_create_status` says so. |
 | `max_parallel` | `6` | Most images one `image_create_batch` call makes, all at once (1 to 10). |
 | `transparency` | `native` | `native` (model alpha, chroma fallback) or `chroma` (always green, removed by the plugin). |
 | `opaque_alpha` | `240` | In a transparent image, alpha at or above this becomes 255. `255`: leave alpha alone. |

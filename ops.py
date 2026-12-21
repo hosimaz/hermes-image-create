@@ -13,7 +13,8 @@ be one call for its requests to overlap.
 A tool call must answer before Hermes' own deadline for a tool (``tools.sequential_call``, 420 s by
 default), or the agent gets a bare timeout and asks again. So the tools wait ``batch_wait`` seconds
 at most: an image not ready by then is reported as ``still_running`` with the path it will be saved
-to, its request is left to finish, and no further attempt is started for it.
+to, its request is left to finish, and no further attempt is started for it. A wait above the stock
+deadline needs the deadline this plugin declares to Hermes for its two tools (``tools.wait_seconds``).
 """
 from __future__ import annotations
 
@@ -128,26 +129,31 @@ def _output(acct: Account, output_path: str, width: int, height: int) -> Tuple[P
     return acct.output_dir / name, "PNG"
 
 
+_NAME_TRIES = 12        # more than a batch can hold (max_parallel is 10 at most)
+
+
 def _write(path: Path, data: bytes) -> Path:
     """Save ``data`` at ``path`` and return where it went. A file that is already there is never
     replaced: ``prepare`` refused an existing path, but minutes can pass before the image is ready, and
-    another call may have taken the name meanwhile. Then the image goes beside it under a new name."""
+    another call may have taken the name meanwhile. Then the image goes beside it with the time in its
+    name (``coin_20261221_101530.png``; a counter follows when that second is taken too)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:6]}.tmp")
     try:
         tmp.write_bytes(data)
-        target = path
-        for _ in range(8):
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        for n in range(_NAME_TRIES + 1):                 # the name asked for, then the stamped ones
+            tail = "" if n == 0 else f"_{stamp}" if n == 1 else f"_{stamp}_{n}"
+            target = path.with_name(f"{path.stem}{tail}{path.suffix}")
             try:
                 os.link(tmp, target)                     # fails when target exists: no replace, no race
                 return target
             except FileExistsError:
-                pass
+                continue
             except OSError:                              # a filesystem without hard links
                 if not target.exists():
                     os.replace(tmp, target)
                     return target
-            target = path.with_name(f"{path.stem}_{uuid.uuid4().hex[:6]}{path.suffix}")
         raise OSError(f"could not find a free name next to {path}")
     finally:
         if tmp.exists():

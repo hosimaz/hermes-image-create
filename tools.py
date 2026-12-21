@@ -12,6 +12,19 @@ logger = logging.getLogger(__name__)
 
 TOOLSET = "image_create"
 
+# How long a call waits. Hermes ends any tool call at its own deadline (``timeouts.tools.sequential_call``,
+# 420 s unless the profile changed it) and the agent then gets a bare timeout. ``register()`` tells
+# Hermes that these tools may run for the profile's ``batch_wait``; where it could, the tool is in
+# ``OWN_DEADLINE`` and waits that long. Where it could not, the wait stays under the stock deadline.
+WAITING = ("image_create", "image_create_batch")
+OWN_DEADLINE: set = set()
+STOCK_WAIT = 360.0
+ANSWER_SECONDS = 30.0
+
+
+def wait_seconds(acct: account.Account, tool: str) -> float:
+    return acct.batch_seconds if tool in OWN_DEADLINE else min(acct.batch_seconds, STOCK_WAIT)
+
 
 def _json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, default=str)
@@ -61,7 +74,8 @@ def available() -> bool:
 def image_create(args: Dict[str, Any], **_: Any) -> str:
     args = args or {}
     return _run(lambda acct: ops.create_in_time(
-        acct, prompt=args.get("prompt"), width=args.get("width"), height=args.get("height"),
+        acct, wait_seconds=wait_seconds(acct, "image_create"), prompt=args.get("prompt"),
+        width=args.get("width"), height=args.get("height"),
         references=_list(args, "references"), output_path=str(args.get("output_path") or ""),
         transparent=args.get("transparent", False)))
 
@@ -71,11 +85,23 @@ def image_create_batch(args: Dict[str, Any], **_: Any) -> str:
     for item in images:                       # a model may send each item's references as a JSON string
         if isinstance(item, dict) and "references" in item:
             item["references"] = _list(item, "references")
-    return _run(lambda acct: ops.create_batch(acct, images))
+    return _run(lambda acct: ops.create_batch(acct, images,
+                                              wait_seconds=wait_seconds(acct, "image_create_batch")))
+
+
+def status(acct: account.Account) -> Dict[str, Any]:
+    """The profile's settings, with the wait the tools really use under this Hermes."""
+    out = ops.status(acct)
+    waits = wait_seconds(acct, "image_create")
+    if waits < acct.batch_seconds:
+        out["warnings"].append(
+            f"batch_wait is {round(acct.batch_seconds)} s, but this Hermes ends a tool call at its own "
+            f"deadline, so the tools wait {round(waits)} s")
+    return {**out, "wait_seconds": waits, "own_deadline": "image_create" in OWN_DEADLINE}
 
 
 def image_create_status(args: Optional[Dict[str, Any]] = None, **_: Any) -> str:
-    return _run(ops.status)
+    return _run(status)
 
 
 TOOLS = [

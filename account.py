@@ -31,7 +31,7 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "image-create"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 _TRUE = ("1", "true", "yes", "on")
 _QUALITIES = ("", "low", "medium", "high", "auto")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -43,6 +43,9 @@ DEFAULTS: Dict[str, Any] = {
     "timeout": 300, "user_agent": "", "output_dir": "", "allow_http": False, "audit_log": True,
     "transparency": "native", "opaque_alpha": 240, "clear_alpha": 8, "max_parallel": 6, "batch_wait": 360,
 }
+
+
+MAX_WAIT = 1800        # the longest batch_wait a profile can set, in seconds
 
 
 class ConfigError(Exception):
@@ -203,7 +206,7 @@ class Account:
 
     @property
     def batch_seconds(self) -> float:
-        return float(self.number("batch_wait", 30, 1800))
+        return float(self.number("batch_wait", 30, MAX_WAIT))
 
     @property
     def retries(self) -> int:

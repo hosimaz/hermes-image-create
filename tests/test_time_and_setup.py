@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from conftest import FakeImages, configure, hermes
+from conftest import FakeImages, configure, hermes, use
 import hermes_image_create as plugin
 from hermes_image_create import account, cli, ops, tools
 
@@ -134,3 +134,121 @@ def test_status_check(fake, capsys):
     out = capsys.readouterr().out
     assert json.loads(out)["check"]["ok"] is False and "a-wrong-key" not in out
     assert "check" not in json.loads(tools.image_create_status({}))     # the agent's status tool makes no request
+
+
+# --------------------------------------------------------------------------- the name of a file saved beside
+def test_the_name_beside_a_taken_one_carries_the_time(fake, tmp_path, monkeypatch):
+    configure("ava", fake.url)
+    monkeypatch.setattr(ops.time, "strftime", lambda fmt, *a: "20261221_101530" if fmt == "%Y%m%d_%H%M%S" else "t")
+    target = tmp_path / "coin.png"
+    fake.hook = lambda: target.write_bytes(b"first")
+    out = call(prompt="x", width=64, height=64, output_path=str(target))
+    assert out["image"] == str(tmp_path / "coin_20261221_101530.png") and target.read_bytes() == b"first"
+
+
+def test_two_files_in_the_same_second_get_a_counter(tmp_path, monkeypatch):
+    monkeypatch.setattr(ops.time, "strftime", lambda fmt, *a: "20261221_101530")
+    target = tmp_path / "coin.png"
+    names = [ops._write(target, bytes([n])).name for n in range(4)]
+    assert names == ["coin.png", "coin_20261221_101530.png", "coin_20261221_101530_2.png",
+                     "coin_20261221_101530_3.png"]
+    assert [(tmp_path / name).read_bytes() for name in names] == [bytes([n]) for n in range(4)]   # none replaced
+
+
+# --------------------------------------------------------------------------- how long Hermes lets the tool run
+class Entry:
+    """What Hermes' tool registry keeps for one tool."""
+
+    def __init__(self, handler):
+        self.handler, self.deadline_floor = handler, None
+
+
+class Registry:
+    def __init__(self):
+        self.entries = {}
+
+    def get_entry(self, name, scope=None):
+        return self.entries.get(name)
+
+
+class HermesWithFloors:
+    """A Hermes whose registry takes a per-tool deadline, as 1.0.4 and later do."""
+
+    def __init__(self, monkeypatch):
+        import sys
+        import types
+        self.registry = Registry()
+        package, module = types.ModuleType("tools"), types.ModuleType("tools.registry")
+        package.__path__ = []
+        module.registry = package.registry = self.registry
+        monkeypatch.setitem(sys.modules, "tools", package)
+        monkeypatch.setitem(sys.modules, "tools.registry", module)
+        monkeypatch.setattr(tools, "OWN_DEADLINE", set())
+        fake_ctx = hermes()
+        real = fake_ctx.register_tool
+
+        def register_tool(**kw):
+            real(**kw)
+            self.registry.entries[kw["name"]] = Entry(kw["handler"])
+
+        monkeypatch.setattr(fake_ctx, "register_tool", register_tool)
+        plugin.register(fake_ctx)
+
+
+def budget_of_a_call(monkeypatch):
+    seen = {}
+    real = ops._run_jobs
+    monkeypatch.setattr(ops, "_run_jobs", lambda acct, jobs, budget: seen.update(budget=budget) or real(acct, jobs, budget))
+    assert call(prompt="x", width=64, height=64)["success"]
+    return seen["budget"]
+
+
+def test_a_long_wait_is_declared_to_hermes_and_used(fake, monkeypatch):
+    configure("ava", fake.url, batch_wait=900)
+    host = HermesWithFloors(monkeypatch)
+    assert tools.OWN_DEADLINE == {"image_create", "image_create_batch"}
+    for name in tools.WAITING:
+        assert host.registry.entries[name].deadline_floor({}) == 930.0       # the wait, and time to answer
+    assert host.registry.entries["image_create_status"].deadline_floor is None
+    assert budget_of_a_call(monkeypatch) == 900.0
+    status = json.loads(tools.image_create_status({}))
+    assert status["wait_seconds"] == 900.0 and status["own_deadline"] is True and not status["warnings"]
+
+
+def test_the_declared_deadline_follows_each_profile(fake, monkeypatch):
+    configure("ava", fake.url, batch_wait=900)
+    configure("kaveh", fake.url, batch_wait=120)
+    host = HermesWithFloors(monkeypatch)
+    floor = host.registry.entries["image_create"].deadline_floor
+    use("ava")
+    assert floor({}) == 930.0
+    use("kaveh")
+    assert floor({}) == 150.0
+    use("nobody")
+    assert floor({}) == 1830.0                  # profile unknown here: the longest wait, never a short deadline
+
+
+def test_without_a_per_tool_deadline_the_wait_stays_under_the_stock_one(fake, monkeypatch):
+    configure("ava", fake.url, batch_wait=900)
+    monkeypatch.setattr(tools, "OWN_DEADLINE", set())
+    plugin.register(hermes())                                               # the test Hermes has no tool registry
+    assert tools.OWN_DEADLINE == set()
+    assert budget_of_a_call(monkeypatch) == 360.0
+    status = json.loads(tools.image_create_status({}))
+    assert status["wait_seconds"] == 360.0 and status["own_deadline"] is False
+    assert "batch_wait is 900 s" in status["warnings"][0]
+
+
+def test_another_plugins_tool_of_the_same_name_is_left_alone(fake, monkeypatch):
+    import sys
+    import types
+    configure("ava", fake.url)
+    registry = Registry()
+    registry.entries["image_create"] = other = Entry(lambda args, **kw: "{}")
+    package, module = types.ModuleType("tools"), types.ModuleType("tools.registry")
+    package.__path__ = []
+    module.registry = registry
+    monkeypatch.setitem(sys.modules, "tools", package)
+    monkeypatch.setitem(sys.modules, "tools.registry", module)
+    assert plugin._declare_deadline(hermes(), "image_create", plugin._with_session(tools.image_create)) is False
+    assert other.deadline_floor is None

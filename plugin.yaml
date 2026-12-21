@@ -1,7 +1,7 @@
 name: image-create
 label: Image Create
 kind: standalone
-version: 0.4.0
+version: 0.5.0
 manifest_version: 2
 api_version: 1
 requires_hermes: ">=0.22.5"
@@ -39,6 +39,6 @@ config_schema:
   opaque_alpha: {"type": "int", "default": 240, "label": "Opaque from alpha", "description": "In a transparent image, pixels at least this opaque (0-255) become fully opaque; models leave objects slightly see-through. 255: leave alpha as returned."}
   clear_alpha: {"type": "int", "default": 8, "label": "Clear from alpha", "description": "In a transparent image, pixels this faint or fainter (alpha 0-64) become fully clear; models scatter near-invisible noise over the canvas. 0: leave it."}
   max_parallel: {"type": "int", "default": 6, "label": "Images per batch", "description": "Most images one image_create_batch call makes, all at the same time (1 to 10)."}
-  batch_wait: {"type": "int", "default": 360, "label": "Wait (seconds)", "description": "Seconds image_create and image_create_batch wait before they answer. An image not ready by then is reported as still_running and is still saved when it finishes. Keep it under Hermes' tool deadline (tools.sequential_call, 420 by default)."}
+  batch_wait: {"type": "int", "default": 360, "label": "Wait (seconds)", "description": "Seconds image_create and image_create_batch wait before they answer. An image not ready by then is reported as still_running and is still saved when it finishes. Above 360 the two tools tell Hermes they may run this long; on a Hermes without a per-tool deadline they wait 360 at most."}
   allow_http: {"type": "bool", "default": false, "label": "Allow plain http", "description": "Allow a plain-http base URL that is not localhost (trusted private networks only)."}
   audit_log: {"type": "bool", "default": true, "label": "Audit log", "description": "Log every image request in the profile's plugin-data folder."}
